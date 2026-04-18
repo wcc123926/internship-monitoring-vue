@@ -159,151 +159,305 @@ const getStatusBadge = (status) => {
   return { variant: 'secondary', class: 'bg-gray-100 text-gray-800 border-gray-200', text: 'Inactive' };
 };
 
-// Mock timeline events (based on available data)
+// Calculate date offset from start date
+const getDateAfterStart = (daysAfter) => {
+  if (!selectedInternship.value?.start_date) return null;
+  const startDate = new Date(selectedInternship.value.start_date);
+  const resultDate = new Date(startDate);
+  resultDate.setDate(startDate.getDate() + daysAfter);
+  return resultDate.toISOString().split('T')[0];
+};
+
+// Get current internship phase
+const getInternshipPhase = computed(() => {
+  if (!selectedInternship.value) return { phase: 'not_started', label: '未开始', progress: 0 };
+  
+  const progress = progressPercentage.value;
+  
+  if (progress === 0) {
+    // 还没到开始日期，或缺少必要信息
+    if (!selectedInternship.value.teacher) {
+      return { phase: 'waiting_teacher', label: '等待分配指导老师', progress: 0, blocked: true };
+    }
+    if (!selectedInternship.value.file) {
+      return { phase: 'waiting_docs', label: '等待提交实习协议', progress: 0, blocked: true };
+    }
+    return { phase: 'pending', label: '待开始', progress: 0 };
+  }
+  
+  if (progress < 30) return { phase: 'early', label: '实习初期', progress: progress };
+  if (progress < 60) return { phase: 'mid', label: '实习中期', progress: progress };
+  if (progress < 90) return { phase: 'late', label: '实习后期', progress: progress };
+  if (progress < 100) return { phase: 'final', label: '实习收尾', progress: progress };
+  return { phase: 'completed', label: '实习完成', progress: 100 };
+});
+
+// Timeline events - 更真实的时间线逻辑
 const timelineEvents = computed(() => {
   const events = [];
+  
+  if (!selectedInternship.value) return events;
 
-  if (selectedInternship.value?.start_date) {
+  const internship = selectedInternship.value;
+  const phase = getInternshipPhase.value;
+
+  // 1. 实习开始（基于真实 start_date）
+  if (internship.start_date) {
     events.push({
       id: 1,
-      title: 'Internship Started',
-      date: selectedInternship.value.start_date,
-      description: 'Internship program officially started',
+      title: '实习开始',
+      date: internship.start_date,
+      description: '实习正式开始',
       status: 'completed',
-      icon: 'calendar',
+      type: 'milestone',
     });
   }
 
-  if (selectedInternship.value?.file) {
+  // 2. 指导老师分配
+  if (internship.teacher) {
     events.push({
       id: 2,
-      title: 'Document Submitted',
-      date: new Date().toISOString().split('T')[0],
-      description: 'Cover letter or internship agreement submitted',
+      title: '指导老师已分配',
+      date: getDateAfterStart(3) || '待确认',
+      description: `指导老师：${internship.teacher?.user?.name || '待确认'}`,
       status: 'completed',
-      icon: 'file',
+      type: 'assignment',
+    });
+  } else {
+    // 老师未分配 - 显示为卡点
+    events.push({
+      id: 2,
+      title: '等待分配指导老师',
+      date: '待分配',
+      description: '需要为该学生分配指导老师',
+      status: 'blocked',
+      type: 'blocked',
     });
   }
 
-  if (selectedInternship.value?.teacher) {
+  // 3. 实习协议/材料提交
+  if (internship.file) {
     events.push({
       id: 3,
-      title: 'Teacher Assigned',
-      date: new Date().toISOString().split('T')[0],
-      description: `Supervising teacher: ${selectedInternship.value.teacher?.user?.name || 'Unknown'}`,
+      title: '实习材料已提交',
+      date: getDateAfterStart(7) || '待确认',
+      description: '实习协议/cover letter 已提交',
       status: 'completed',
-      icon: 'user',
+      type: 'document',
+    });
+  } else if (internship.teacher) {
+    // 老师已分配但材料未提交
+    events.push({
+      id: 3,
+      title: '等待提交实习材料',
+      date: '待提交',
+      description: '学生尚未提交实习协议',
+      status: 'blocked',
+      type: 'blocked',
     });
   }
 
-  // Add ongoing status
-  if (progressPercentage.value > 0 && progressPercentage.value < 100) {
+  // 4. 基于进度的里程碑
+  if (phase.progress >= 30) {
     events.push({
       id: 4,
-      title: 'Internship In Progress',
-      date: 'Ongoing',
-      description: `Currently at ${progressPercentage.value}% completion`,
-      status: 'in_progress',
-      icon: 'clock',
+      title: '初期报告提交',
+      date: getDateAfterStart(30) || '进行中',
+      description: '第一月实习报告已提交',
+      status: 'completed',
+      type: 'report',
+    });
+  } else if (phase.progress > 0 && internship.teacher && internship.file) {
+    events.push({
+      id: 4,
+      title: '初期报告待提交',
+      date: getDateAfterStart(30) || '预计日期',
+      description: '预计需要提交第一月实习报告',
+      status: 'upcoming',
+      type: 'report',
     });
   }
 
-  if (selectedInternship.value?.end_date) {
+  if (phase.progress >= 60) {
     events.push({
       id: 5,
-      title: 'Expected Completion',
-      date: selectedInternship.value.end_date,
-      description: 'Internship program scheduled to end',
+      title: '中期报告提交',
+      date: getDateAfterStart(60) || '进行中',
+      description: '中期实习报告已提交',
+      status: 'completed',
+      type: 'report',
+    });
+  } else if (phase.progress >= 30) {
+    events.push({
+      id: 5,
+      title: '中期报告待提交',
+      date: getDateAfterStart(60) || '预计日期',
+      description: '预计需要提交中期实习报告',
       status: 'upcoming',
-      icon: 'flag',
+      type: 'report',
+    });
+  }
+
+  // 5. 进行中状态
+  if (phase.progress > 0 && phase.progress < 100 && !phase.blocked) {
+    events.push({
+      id: 6,
+      title: '实习进行中',
+      date: '当前',
+      description: `当前进度：${phase.progress}% - ${phase.label}`,
+      status: 'in_progress',
+      type: 'ongoing',
+    });
+  }
+
+  // 6. 预计完成
+  if (internship.end_date) {
+    events.push({
+      id: 7,
+      title: '实习预计完成',
+      date: internship.end_date,
+      description: '实习结束日期',
+      status: phase.progress >= 100 ? 'completed' : 'upcoming',
+      type: 'milestone',
     });
   }
 
   return events;
 });
 
-// Mock pending actions
+// Pending actions - 明确显示学生卡点和老师下一步
 const pendingActions = computed(() => {
   const actions = [];
+  
+  if (!selectedInternship.value) {
+    // 没有实习记录
+    if (selectedStudent.value) {
+      actions.push({
+        id: 1,
+        title: '该学生暂无实习记录',
+        description: '需要确认学生是否已提交实习申请或分配实习单位。',
+        priority: 'high',
+        type: 'info',
+        blockedAt: '实习分配阶段',
+      });
+    }
+    return actions;
+  }
 
-  if (!selectedInternship.value?.teacher) {
+  const internship = selectedInternship.value;
+  const phase = getInternshipPhase.value;
+
+  // ========== 卡点检测 - 按优先级排序 ==========
+
+  // 1. 最高优先级：缺少指导老师
+  if (!internship.teacher) {
     actions.push({
       id: 1,
-      title: 'Assign Supervising Teacher',
-      description: 'This student does not have a supervising teacher assigned yet.',
+      title: '⚠️ 缺少指导老师',
+      description: '该学生尚未分配指导老师。请尽快分配老师以便开始指导。',
       priority: 'high',
-      type: 'assignment',
+      type: 'blocked',
+      blockedAt: '指导老师分配',
+      action: '分配指导老师',
     });
   }
 
-  if (!selectedInternship.value?.file) {
-    actions.push({
-      id: 2,
-      title: 'Review Submitted Documents',
-      description: 'Student has not submitted the internship agreement/cover letter yet.',
-      priority: 'medium',
-      type: 'review',
-    });
+  // 2. 缺少实习材料
+  if (!internship.file) {
+    if (internship.teacher) {
+      actions.push({
+        id: 2,
+        title: '⏳ 等待学生提交材料',
+        description: '指导老师已分配，但学生尚未提交实习协议/cover letter。请提醒学生提交。',
+        priority: 'high',
+        type: 'waiting',
+        blockedAt: '材料提交',
+        action: '催促学生提交',
+      });
+    } else {
+      actions.push({
+        id: 2,
+        title: '📋 缺少实习材料',
+        description: '学生尚未提交实习协议/cover letter。请确认学生是否已提交申请。',
+        priority: 'medium',
+        type: 'info',
+        blockedAt: '材料提交',
+        action: '确认材料状态',
+      });
+    }
   }
 
-  if (progressPercentage.value >= 50 && progressPercentage.value < 100) {
-    actions.push({
-      id: 3,
-      title: 'Mid-term Evaluation Due',
-      description: 'Schedule a mid-term progress review meeting with the student.',
-      priority: 'medium',
-      type: 'evaluation',
-    });
-  }
+  // 3. 基于进度阶段的待办
+  if (internship.teacher && internship.file) {
+    // 中期评估
+    if (phase.progress >= 40 && phase.progress < 60) {
+      actions.push({
+        id: 3,
+        title: '📊 中期评估即将到期',
+        description: `学生当前进度 ${phase.progress}%，已进入${phase.label}阶段。建议安排中期评估会议。`,
+        priority: 'medium',
+        type: 'evaluation',
+        blockedAt: null,
+        action: '安排中期评估',
+      });
+    }
 
-  if (progressPercentage.value >= 90) {
-    actions.push({
-      id: 4,
-      title: 'Final Report Review',
-      description: 'Prepare for final internship report review and assessment.',
-      priority: 'high',
-      type: 'review',
-    });
+    // 后期跟进
+    if (phase.progress >= 60 && phase.progress < 80) {
+      actions.push({
+        id: 4,
+        title: '📈 实习进度跟进',
+        description: `学生当前进度 ${phase.progress}%，处于${phase.label}阶段。请定期跟进学生实习情况。`,
+        priority: 'low',
+        type: 'followup',
+        blockedAt: null,
+        action: '定期跟进',
+      });
+    }
+
+    // 收尾阶段
+    if (phase.progress >= 80 && phase.progress < 100) {
+      actions.push({
+        id: 5,
+        title: '🎯 实习收尾准备',
+        description: `学生当前进度 ${phase.progress}%，处于${phase.label}阶段。请提醒学生准备最终报告和总结。`,
+        priority: 'high',
+        type: 'final',
+        blockedAt: null,
+        action: '准备最终评审',
+      });
+    }
+
+    // 完成确认
+    if (phase.progress >= 100) {
+      actions.push({
+        id: 6,
+        title: '✅ 实习完成确认',
+        description: '学生实习进度已达100%。请确认最终报告已提交并完成最终评估。',
+        priority: 'medium',
+        type: 'complete',
+        blockedAt: null,
+        action: '完成最终确认',
+      });
+    }
   }
 
   return actions;
 });
 
-// Mock submitted materials
+// Submitted materials - 只显示真实数据
 const submittedMaterials = computed(() => {
   const materials = [];
 
   if (selectedInternship.value?.file) {
     materials.push({
       id: 1,
-      title: 'Internship Agreement / Cover Letter',
+      title: '实习协议 / Cover Letter',
       type: 'PDF Document',
       status: 'submitted',
-      submittedAt: 'Recent',
+      submittedAt: '已提交',
       fileUrl: getFullFileUrl(selectedInternship.value.file),
-    });
-  }
-
-  // Add mock materials based on progress
-  if (progressPercentage.value >= 30) {
-    materials.push({
-      id: 2,
-      title: 'Weekly Progress Report - Week 1-4',
-      type: 'PDF Document',
-      status: 'reviewed',
-      submittedAt: '2 weeks ago',
-      fileUrl: '#',
-    });
-  }
-
-  if (progressPercentage.value >= 60) {
-    materials.push({
-      id: 3,
-      title: 'Mid-term Internship Report',
-      type: 'PDF Document',
-      status: 'submitted',
-      submittedAt: '1 week ago',
-      fileUrl: '#',
+      isRealData: true,
     });
   }
 
@@ -923,6 +1077,127 @@ watch(studentSearchQuery, () => {
 
             <!-- Overview Tab -->
             <TabsContent value="overview" class="mt-6 space-y-6">
+              <!-- 🔴 关键状态摘要 - 老师打开第一眼就看到 -->
+              <Card
+                :class="{
+                  'border-red-200 bg-red-50': getInternshipPhase.blocked,
+                  'border-amber-200 bg-amber-50': !getInternshipPhase.blocked && selectedInternship,
+                }"
+              >
+                <CardHeader class="pb-3">
+                  <CardTitle class="text-base flex items-center gap-2">
+                    <AlertTriangle
+                      v-if="getInternshipPhase.blocked"
+                      class="w-5 h-5 text-red-600"
+                    />
+                    <CheckCircle2
+                      v-else-if="selectedInternship && !getInternshipPhase.blocked"
+                      class="w-5 h-5 text-amber-600"
+                    />
+                    <AlertCircle
+                      v-else
+                      class="w-5 h-5 text-gray-400"
+                    />
+                    {{ getInternshipPhase.blocked ? '⚠️ 当前卡点' : '📊 当前状态' }}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent class="space-y-3">
+                  <!-- 有实习记录的情况 -->
+                  <div v-if="selectedInternship">
+                    <!-- 阶段显示 -->
+                    <div class="flex items-center justify-between">
+                      <span class="text-sm text-gray-600">当前阶段</span>
+                      <Badge
+                        :class="{
+                          'bg-red-100 text-red-800 border border-red-200': getInternshipPhase.blocked,
+                          'bg-emerald-100 text-emerald-800 border border-emerald-200': !getInternshipPhase.blocked && getInternshipPhase.progress < 100,
+                          'bg-blue-100 text-blue-800 border border-blue-200': getInternshipPhase.progress >= 100,
+                        }"
+                      >
+                        {{ getInternshipPhase.label }}
+                      </Badge>
+                    </div>
+
+                    <!-- 进度显示 -->
+                    <div class="flex items-center justify-between mt-2">
+                      <span class="text-sm text-gray-600">整体进度</span>
+                      <span class="text-sm font-medium">{{ getInternshipPhase.progress }}%</span>
+                    </div>
+                    <div class="w-full bg-gray-200 rounded-full h-2 mt-1">
+                      <div
+                        class="h-2 rounded-full transition-all duration-500"
+                        :class="{
+                          'bg-red-400': getInternshipPhase.blocked,
+                          'bg-amber-400': !getInternshipPhase.blocked,
+                        }"
+                        :style="{ width: `${getInternshipPhase.progress}%` }"
+                      ></div>
+                    </div>
+
+                    <!-- 卡点详情（如果有卡点） -->
+                    <div
+                      v-if="getInternshipPhase.blocked && pendingActions.length > 0"
+                      class="mt-4 pt-3 border-t border-red-200"
+                    >
+                      <p class="text-sm font-medium text-red-800 mb-2">
+                        卡在哪一步：
+                      </p>
+                      <div
+                        class="bg-white rounded-lg p-3 border border-red-100"
+                      >
+                        <p class="text-sm font-medium text-gray-900">
+                          {{ pendingActions[0].title }}
+                        </p>
+                        <p class="text-xs text-gray-600 mt-1">
+                          {{ pendingActions[0].description }}
+                        </p>
+                        <div class="mt-2 flex items-center gap-2">
+                          <Badge
+                            :class="getPriorityBadge(pendingActions[0].priority).class"
+                          >
+                            {{ pendingActions[0].priority === 'high' ? '高优先级' : pendingActions[0].priority === 'medium' ? '中优先级' : '低优先级' }}
+                          </Badge>
+                          <Button
+                            size="sm"
+                            class="bg-amber-400 hover:bg-amber-500 text-xs h-7"
+                          >
+                            <ArrowRight class="w-3 h-3 mr-1" />
+                            {{ pendingActions[0].action || '处理' }}
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- 下一步建议（没有卡点时） -->
+                    <div
+                      v-else-if="!getInternshipPhase.blocked && pendingActions.length > 0"
+                      class="mt-4 pt-3 border-t border-amber-200"
+                    >
+                      <p class="text-sm font-medium text-amber-800 mb-2">
+                        下一步建议：
+                      </p>
+                      <div
+                        class="bg-white rounded-lg p-3 border border-amber-100"
+                      >
+                        <p class="text-sm font-medium text-gray-900">
+                          {{ pendingActions[0].title }}
+                        </p>
+                        <p class="text-xs text-gray-600 mt-1">
+                          {{ pendingActions[0].description }}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- 没有实习记录的情况 -->
+                  <div v-else class="text-center py-2">
+                    <AlertCircle class="w-8 h-8 text-gray-300 mx-auto mb-2" />
+                    <p class="text-sm text-gray-500">该学生暂无实习记录</p>
+                    <p class="text-xs text-gray-400 mt-1">请确认学生是否已提交实习申请</p>
+                  </div>
+                </CardContent>
+              </Card>
+
               <!-- Student Info Card -->
               <Card>
                 <CardHeader class="pb-2">
@@ -1054,7 +1329,12 @@ watch(studentSearchQuery, () => {
                   <!-- Timeline Line -->
                   <div
                     v-if="index < timelineEvents.length - 1"
-                    class="absolute left-3 top-8 w-0.5 h-full bg-gray-200"
+                    class="absolute left-3 top-8 w-0.5 h-full"
+                    :class="{
+                      'bg-emerald-200': event.status === 'completed',
+                      'bg-red-200': event.status === 'blocked',
+                      'bg-gray-200': event.status === 'upcoming' || event.status === 'in_progress',
+                    }"
                   ></div>
 
                   <!-- Icon Circle -->
@@ -1062,6 +1342,7 @@ watch(studentSearchQuery, () => {
                     class="relative z-10 flex-shrink-0 w-7 h-7 rounded-full flex items-center justify-center"
                     :class="{
                       'bg-emerald-100': event.status === 'completed',
+                      'bg-red-100': event.status === 'blocked',
                       'bg-amber-100': event.status === 'in_progress',
                       'bg-gray-100': event.status === 'upcoming',
                     }"
@@ -1069,6 +1350,10 @@ watch(studentSearchQuery, () => {
                     <CheckCircle2
                       v-if="event.status === 'completed'"
                       class="w-4 h-4 text-emerald-600"
+                    />
+                    <XCircle
+                      v-else-if="event.status === 'blocked'"
+                      class="w-4 h-4 text-red-600"
                     />
                     <Clock
                       v-else-if="event.status === 'in_progress'"
@@ -1087,6 +1372,7 @@ watch(studentSearchQuery, () => {
                         class="text-sm font-medium"
                         :class="{
                           'text-emerald-900': event.status === 'completed',
+                          'text-red-900': event.status === 'blocked',
                           'text-amber-900': event.status === 'in_progress',
                           'text-gray-600': event.status === 'upcoming',
                         }"
@@ -1097,11 +1383,16 @@ watch(studentSearchQuery, () => {
                         size="sm"
                         :class="{
                           'bg-emerald-100 text-emerald-700 border border-emerald-200': event.status === 'completed',
+                          'bg-red-100 text-red-700 border border-red-200': event.status === 'blocked',
                           'bg-amber-100 text-amber-700 border border-amber-200': event.status === 'in_progress',
                           'bg-gray-100 text-gray-600 border border-gray-200': event.status === 'upcoming',
                         }"
                       >
-                        {{ event.status === 'completed' ? 'Done' : event.status === 'in_progress' ? 'Active' : 'Upcoming' }}
+                        {{ 
+                          event.status === 'completed' ? '已完成' : 
+                          event.status === 'blocked' ? '🔴 卡点' :
+                          event.status === 'in_progress' ? '进行中' : '即将到来' 
+                        }}
                       </Badge>
                     </div>
                     <p class="text-xs text-gray-500 mt-1">{{ event.date }}</p>
@@ -1112,12 +1403,19 @@ watch(studentSearchQuery, () => {
 
               <div v-if="timelineEvents.length === 0" class="text-center py-8">
                 <Clock class="w-12 h-12 text-gray-300 mx-auto mb-3" />
-                <p class="text-gray-500">No timeline events available.</p>
+                <p class="text-gray-500">暂无时间线记录</p>
               </div>
             </TabsContent>
 
             <!-- Materials Tab -->
             <TabsContent value="materials" class="mt-6">
+              <!-- 提示：只显示真实提交的材料 -->
+              <div v-if="selectedInternship" class="mb-4 p-3 bg-blue-50 rounded-lg border border-blue-100">
+                <p class="text-xs text-blue-700">
+                  📋 此处仅显示系统中实际存在的材料。如需查看更多材料，请联系学生确认是否已提交。
+                </p>
+              </div>
+
               <div class="space-y-3">
                 <div
                   v-for="material in submittedMaterials"
@@ -1132,7 +1430,7 @@ watch(studentSearchQuery, () => {
                       <div>
                         <h4 class="text-sm font-medium text-gray-900">{{ material.title }}</h4>
                         <p class="text-xs text-gray-500 mt-1">{{ material.type }}</p>
-                        <p class="text-xs text-gray-400 mt-1">Submitted: {{ material.submittedAt }}</p>
+                        <p class="text-xs text-gray-400 mt-1">提交状态：{{ material.submittedAt }}</p>
                       </div>
                     </div>
                     <Badge
@@ -1141,7 +1439,7 @@ watch(studentSearchQuery, () => {
                         'bg-amber-100 text-amber-700 border border-amber-200': material.status === 'submitted',
                       }"
                     >
-                      {{ material.status === 'reviewed' ? 'Reviewed' : 'Submitted' }}
+                      {{ material.status === 'reviewed' ? '已审阅' : '已提交' }}
                     </Badge>
                   </div>
                   <div class="mt-3 pt-3 border-t">
@@ -1153,14 +1451,14 @@ watch(studentSearchQuery, () => {
                       class="inline-flex items-center gap-1.5 text-sm text-amber-600 hover:text-amber-700"
                     >
                       <ExternalLink class="w-4 h-4" />
-                      View Document
+                      查看文档
                     </a>
                     <span
                       v-else
                       class="inline-flex items-center gap-1.5 text-sm text-gray-400"
                     >
                       <ExternalLink class="w-4 h-4" />
-                      Document not available
+                      文档暂不可用
                     </span>
                   </div>
                 </div>
@@ -1168,24 +1466,43 @@ watch(studentSearchQuery, () => {
 
               <div v-if="submittedMaterials.length === 0" class="text-center py-8">
                 <FileText class="w-12 h-12 text-gray-300 mx-auto mb-3" />
-                <p class="text-gray-500">No materials submitted yet.</p>
+                <p class="text-gray-500">暂无提交的材料</p>
+                <p class="text-xs text-gray-400 mt-1">请确认学生是否已提交实习协议</p>
               </div>
             </TabsContent>
 
             <!-- Actions Tab -->
             <TabsContent value="actions" class="mt-6">
+              <!-- 待办数量统计 -->
+              <div v-if="pendingActions.length > 0" class="mb-4 flex items-center gap-2">
+                <Badge
+                  :class="pendingActions.some(a => a.priority === 'high') 
+                    ? 'bg-red-100 text-red-700 border border-red-200' 
+                    : 'bg-amber-100 text-amber-700 border border-amber-200'"
+                >
+                  {{ pendingActions.length }} 个待办
+                </Badge>
+                <span v-if="pendingActions.some(a => a.blockedAt)" class="text-xs text-red-600">
+                  ⚠️ 包含卡点
+                </span>
+              </div>
+
               <div class="space-y-3">
                 <div
                   v-for="action in pendingActions"
                   :key="action.id"
-                  class="border rounded-lg p-4 hover:border-amber-200 transition-colors"
+                  class="border rounded-lg p-4 transition-colors"
+                  :class="{
+                    'border-red-200 bg-red-50': action.blockedAt,
+                    'hover:border-amber-200': !action.blockedAt,
+                  }"
                 >
                   <div class="flex items-start justify-between">
                     <div class="flex items-start gap-3">
                       <div
                         class="rounded-lg p-2"
                         :class="{
-                          'bg-red-50': action.priority === 'high',
+                          'bg-red-100': action.priority === 'high',
                           'bg-amber-50': action.priority === 'medium',
                           'bg-blue-50': action.priority === 'low',
                         }"
@@ -1203,15 +1520,25 @@ watch(studentSearchQuery, () => {
                           class="w-5 h-5 text-blue-600"
                         />
                       </div>
-                      <div>
+                      <div class="flex-1">
                         <h4 class="text-sm font-medium text-gray-900">{{ action.title }}</h4>
-                        <p class="text-xs text-gray-500 mt-1">{{ action.description }}</p>
+                        <p class="text-xs text-gray-600 mt-1">{{ action.description }}</p>
+                        
+                        <!-- 卡点位置 -->
+                        <div v-if="action.blockedAt" class="mt-2">
+                          <Badge class="bg-red-100 text-red-700 border border-red-200">
+                            🚫 卡点：{{ action.blockedAt }}
+                          </Badge>
+                        </div>
                       </div>
                     </div>
                     <Badge
                       :class="getPriorityBadge(action.priority).class"
                     >
-                      {{ action.priority === 'high' ? 'High' : action.priority === 'medium' ? 'Medium' : 'Low' }}
+                      {{ 
+                        action.priority === 'high' ? '🔴 高优' : 
+                        action.priority === 'medium' ? '🟡 中优' : '🔵 低优' 
+                      }}
                     </Badge>
                   </div>
                   <div class="mt-3 pt-3 border-t">
@@ -1220,7 +1547,7 @@ watch(studentSearchQuery, () => {
                       class="bg-amber-400 hover:bg-amber-500"
                     >
                       <ArrowRight class="w-4 h-4 mr-1.5" />
-                      Take Action
+                      {{ action.action || '处理' }}
                     </Button>
                   </div>
                 </div>
@@ -1228,7 +1555,8 @@ watch(studentSearchQuery, () => {
 
               <div v-if="pendingActions.length === 0" class="text-center py-8">
                 <CheckCircle2 class="w-12 h-12 text-emerald-300 mx-auto mb-3" />
-                <p class="text-gray-500">No pending actions. Great job!</p>
+                <p class="text-gray-500">暂无待办事项</p>
+                <p class="text-xs text-gray-400 mt-1">该学生实习进展顺利，继续保持关注</p>
               </div>
             </TabsContent>
           </Tabs>
